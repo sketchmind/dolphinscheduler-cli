@@ -9,6 +9,11 @@ from pydantic import ValidationError
 from dsctl.models.task_spec import (
     Sql139InlineTaskParamsSpec,
 )
+from dsctl.models.task_spec.ui_residue import (
+    DS3_WEB_UI_RESIDUE_VERSIONS,
+    SQL_WEB_UI_RESIDUE_KEYS,
+    is_inert_sql_ui_field,
+)
 from dsctl.upstream.task_parameter_projection.shared import (
     _json_value_exact_equal,
     _projection_error,
@@ -95,10 +100,38 @@ def _encode_sql(payload: JsonObject, *, version: str) -> JsonObject:
     return projected
 
 
-def _decode_sql(payload: JsonObject, *, version: str) -> JsonObject:
-    """Decode only the exact compiler-owned 1.3.9 SQL native package."""
-    if version != "1.3.9":
+def _strip_sql_ds3_ui_residue(payload: JsonObject, *, version: str) -> JsonObject:
+    """Strip exact inert DS 3.x Web UI SQL fields while preserving non-empty data."""
+    if (
+        version not in DS3_WEB_UI_RESIDUE_VERSIONS
+        or "sqlSource" in payload
+        or "sqlResource" in payload
+    ):
         return payload
+    decoded = deepcopy(payload)
+    for key in SQL_WEB_UI_RESIDUE_KEYS:
+        if key not in decoded:
+            continue
+        if is_inert_sql_ui_field(key, decoded[key]):
+            del decoded[key]
+            continue
+        raise _projection_error(
+            version=version,
+            direction="decode",
+            task_type="SQL",
+            field=f"task_params.{key}",
+            reason="nonempty-ui-only-field",
+            message=(
+                f"SQL native {key} is typed only as the exact empty UI convention"
+            ),
+        )
+    return decoded
+
+
+def _decode_sql(payload: JsonObject, *, version: str) -> JsonObject:
+    """Decode exact SQL native packages and strip inert DS 3.x empty UI fields."""
+    if version != "1.3.9":
+        return _strip_sql_ds3_ui_residue(payload, version=version)
     missing = sorted(_SQL_139_NATIVE_FIELDS - set(payload))
     unexpected = sorted(set(payload) - _SQL_139_NATIVE_FIELDS)
     if missing or unexpected:
