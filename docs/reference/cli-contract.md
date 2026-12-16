@@ -5688,6 +5688,7 @@ patch:
   - `description`
   - `task_params`
   - `command`
+  - `sql`
   - `flag`
   - `worker_group`
   - `environment_code`
@@ -5722,6 +5723,8 @@ patch:
   - `CONDITIONS` success and failure targets
 - patch validation uses the same task-shape rules as workflow YAML:
   - `flag` accepts `YES` or `NO`
+  - `sql` updates are supported only for inline `SQL` tasks and cannot be
+    combined with `command` or `task_params`
   - `task_group_priority` requires an effective `task_group_id`
   - `timeout_notify_strategy` requires an effective timeout greater than `0`
 - workflow edit treats DS-semantic defaults as no-op equivalents when building
@@ -7850,6 +7853,7 @@ Current stable `--set` keys:
 
 - `description`
 - `command`
+- `sql`
 - `flag`
 - `worker_group`
 - `environment_code`
@@ -7888,6 +7892,9 @@ Rules:
   operation removed upstream in `3.4.2`
 - `command` updates are supported for `SHELL`, `PYTHON`, and `REMOTESHELL`;
   existing `REMOTESHELL` connection type and datasource fields are preserved
+- `sql` updates are supported for inline `SQL` tasks; existing datasource,
+  `sqlType`, and sibling `taskParams` fields are preserved, while resource-file
+  `SQL` tasks (`sqlSource` / `sqlResource`) are rejected
 - `flag` accepts `YES` or `NO`
 - `depends_on` accepts either a YAML list value or a comma-separated task-name
   string

@@ -39,7 +39,7 @@ _TASK_OVERLAY_FIELDS = (
 
 
 def _task_overlay_fields(path: str) -> frozenset[str]:
-    if path == "command":
+    if path in {"command", "sql"}:
         return frozenset({"taskParams"})
     if path == "timeout":
         return frozenset(

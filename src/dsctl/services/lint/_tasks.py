@@ -296,6 +296,12 @@ def _one_patch_update_task_diagnostics(
             index=index,
             exact=exact,
         )
+    if "sql" in provided and update.set.sql is not None:
+        return _patch_sql_update_diagnostics(
+            normalized_type,
+            index=index,
+            exact=exact,
+        )
     if "task_params" not in provided or update.set.task_params is None:
         return [], None
     return _validate_patch_task_payload(
@@ -322,6 +328,36 @@ def _patch_command_update_diagnostics(
                 "error",
                 "workflow_patch_command_type_invalid",
                 f"patch.tasks.update[{index}].set.command",
+                message,
+            )
+        ], UserInputError(message)
+    try:
+        exact.authorize_task_type(task_type)
+    except DsctlError as error:
+        return [
+            _diagnostic(
+                "error",
+                f"workflow_patch_task_{error.error_type}",
+                f"patch.tasks.update[{index}].set.type",
+                error.message,
+            )
+        ], _as_user_input_error(error)
+    return [], None
+
+
+def _patch_sql_update_diagnostics(
+    task_type: str,
+    *,
+    index: int,
+    exact: WorkflowAuthoringContext,
+) -> tuple[list[LintDiagnosticData], UserInputError | None]:
+    if task_type != "SQL":
+        message = "SQL shorthand is available only for SQL task updates"
+        return [
+            _diagnostic(
+                "error",
+                "workflow_patch_sql_type_invalid",
+                f"patch.tasks.update[{index}].set.sql",
                 message,
             )
         ], UserInputError(message)

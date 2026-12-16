@@ -971,3 +971,122 @@ def test_apply_workflow_patch_rejects_invalid_task_execution_combination() -> No
             patch,
             edge_builder=workflow_compile_service.workflow_edges,
         )
+
+
+def test_apply_workflow_patch_updates_inline_sql_and_rejects_invalid_targets() -> None:
+    baseline = WorkflowSpec.model_validate(
+        {
+            "workflow": {"name": "patched-workflow"},
+            "tasks": [
+                {
+                    "name": "query_metrics",
+                    "type": "SQL",
+                    "task_params": {
+                        "type": "MYSQL",
+                        "datasource": 2,
+                        "sql": "SELECT 1",
+                        "sqlType": 0,
+                        "localParams": [],
+                        "varPool": [],
+                    },
+                },
+                {
+                    "name": "shell_step",
+                    "type": "SHELL",
+                    "command": "echo ok",
+                },
+            ],
+        }
+    )
+    sql_patch = WorkflowPatchDocument.model_validate(
+        {
+            "patch": {
+                "tasks": {
+                    "update": [
+                        {
+                            "match": {"name": "query_metrics"},
+                            "set": {"sql": "SELECT 2\nFROM metrics\n"},
+                        }
+                    ]
+                }
+            }
+        }
+    ).patch
+
+    merged, diff = apply_workflow_patch(
+        baseline,
+        sql_patch,
+        edge_builder=workflow_compile_service.workflow_edges,
+    )
+
+    assert merged.tasks[0].task_params is not None
+    assert merged.tasks[0].task_params["sql"] == "SELECT 2\nFROM metrics"
+    assert merged.tasks[0].task_params["datasource"] == 2
+    assert diff["updated_tasks"] == ["query_metrics"]
+
+    shell_patch = WorkflowPatchDocument.model_validate(
+        {
+            "patch": {
+                "tasks": {
+                    "update": [
+                        {
+                            "match": {"name": "shell_step"},
+                            "set": {"sql": "SELECT 1"},
+                        }
+                    ]
+                }
+            }
+        }
+    ).patch
+    with pytest.raises(
+        UserInputError,
+        match="sql updates are only supported for SQL tasks",
+    ):
+        apply_workflow_patch(
+            baseline,
+            shell_patch,
+            edge_builder=workflow_compile_service.workflow_edges,
+        )
+
+    resource_baseline = WorkflowSpec.model_validate(
+        {
+            "workflow": {"name": "patched-workflow"},
+            "tasks": [
+                {
+                    "name": "file_sql",
+                    "type": "SQL",
+                    "task_params": {
+                        "type": "MYSQL",
+                        "datasource": 2,
+                        "sql": "SELECT 1",
+                        "sqlType": 0,
+                        "sqlSource": "FILE",
+                        "sqlResource": "/queries/report.sql",
+                    },
+                }
+            ],
+        }
+    )
+    resource_patch = WorkflowPatchDocument.model_validate(
+        {
+            "patch": {
+                "tasks": {
+                    "update": [
+                        {
+                            "match": {"name": "file_sql"},
+                            "set": {"sql": "SELECT 2"},
+                        }
+                    ]
+                }
+            }
+        }
+    ).patch
+    with pytest.raises(
+        UserInputError,
+        match="sql updates are only supported for inline SQL tasks",
+    ):
+        apply_workflow_patch(
+            resource_baseline,
+            resource_patch,
+            edge_builder=workflow_compile_service.workflow_edges,
+        )

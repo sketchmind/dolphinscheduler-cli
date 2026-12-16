@@ -74,6 +74,7 @@ class WorkflowPatchTaskSetSpec(YamlSpecModel):
     description: str | None = None
     task_params: YamlObject | None = None
     command: str | None = None
+    sql: str | None = None
     flag: TaskRunFlag | None = None
     worker_group: str | None = None
     environment_code: int | None = Field(default=None, ge=1)
@@ -126,6 +127,18 @@ class WorkflowPatchTaskSetSpec(YamlSpecModel):
             raise ValueError(message)
         return value
 
+    @field_validator("sql")
+    @classmethod
+    def validate_sql(cls, value: str | None) -> str | None:
+        """Reject blank SQL patches and trim outer whitespace like SQL task_params."""
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            message = "Task patch text fields must not be empty"
+            raise ValueError(message)
+        return normalized
+
     @field_validator("flag", mode="before")
     @classmethod
     def validate_run_flag(cls, value: YamlValue) -> YamlValue:
@@ -156,6 +169,16 @@ class WorkflowPatchTaskSetSpec(YamlSpecModel):
     def validate_non_empty_patch(self) -> WorkflowPatchTaskSetSpec:
         """Require at least one task field when the task patch is used."""
         if self.model_fields_set:
+            if "sql" in self.model_fields_set:
+                if self.sql is None:
+                    message = "tasks.update[].set.sql does not support null"
+                    raise ValueError(message)
+                if self.model_fields_set.intersection({"command", "task_params"}):
+                    message = (
+                        "tasks.update[].set.sql cannot be combined with "
+                        "command or task_params"
+                    )
+                    raise ValueError(message)
             if self.timeout == 0 and self.timeout_notify_strategy is not None:
                 message = (
                     "tasks.update[].set.timeout_notify_strategy requires "
