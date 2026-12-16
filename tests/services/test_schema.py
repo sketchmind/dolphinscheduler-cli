@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from dsctl import __version__
+from dsctl import config as config_module
 from dsctl.data_shapes import data_shape_schema_for_action
 from dsctl.errors import ConfigError, UserInputError
 from dsctl.models import supported_typed_task_types
@@ -3447,3 +3448,51 @@ def test_instance_edit_schema_reports_exact_sync_and_publication_constraints(
         assert (
             constraints["publication_condition"] == "native definition metadata differs"
         )
+
+
+def test_schema_degrades_when_ambient_default_registry_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in (
+        "XDG_CONFIG_HOME",
+        "DSCTL_CONTEXT",
+        "DSCTL_ENV_FILE",
+        "DS_VERSION",
+        "DS_API_URL",
+        "DS_API_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    def unreadable_registry(*, path: Path | None = None) -> object:
+        message = "Could not read context registry"
+        raise ConfigError(
+            message,
+            details={"operation": "read", "path": str(path or "config.yaml")},
+        )
+
+    monkeypatch.setattr(config_module, "load_registry", unreadable_registry)
+
+    result = get_schema_result(command_action="task.update")
+    data = _require_dict(result.data)
+    assert data["view"] == "command"
+    command = _require_dict(data["command"])
+    assert command["action"] == "task.update"
+
+
+def test_schema_fails_closed_when_explicit_config_home_is_unreadable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+
+    def unreadable_registry(*, path: Path | None = None) -> object:
+        message = "Could not read context registry"
+        raise ConfigError(
+            message,
+            details={"operation": "read", "path": str(path or "config.yaml")},
+        )
+
+    monkeypatch.setattr(config_module, "load_registry", unreadable_registry)
+
+    with pytest.raises(ConfigError, match="Could not read context registry"):
+        get_schema_result(command_action="task.update")

@@ -182,6 +182,31 @@ def configuration_scope(
         _CONFIGURATION_SCOPE.reset(token)
 
 
+def has_explicit_target_selection(
+    env_file: str | Path | None = None, *, context_name: str | None = None
+) -> bool:
+    """Return whether the active invocation explicitly chose a target or config home."""
+    scope = _CONFIGURATION_SCOPE.get()
+    selected_context = (
+        context_name
+        if context_name is not None or scope is None
+        else scope.context_name
+    )
+    selected_file = (
+        env_file if env_file is not None or scope is None else scope.env_file
+    )
+    if selected_file is not None or selected_context is not None:
+        return True
+    environment = os.environ if scope is None else scope.environment
+    explicit_keys = (
+        "DSCTL_ENV_FILE",
+        "DSCTL_CONTEXT",
+        "XDG_CONFIG_HOME",
+        *_TARGET_PROFILE_KEYS,
+    )
+    return any(key in environment for key in explicit_keys)
+
+
 def load_target_settings(
     env_file: str | Path | None = None, *, context_name: str | None = None
 ) -> TargetSettings:

@@ -56,7 +56,11 @@ from dsctl.services.capabilities import (
 )
 from dsctl.services.task_authoring_catalog import get_task_authoring_catalog
 from dsctl.services.template import supported_task_template_types
-from dsctl.services.version_resolution import CompatibilityResolution, resolve_target
+from dsctl.services.version_resolution import (
+    CompatibilityResolution,
+    is_unreadable_ambient_registry_error,
+    resolve_target,
+)
 from dsctl.upstream import (
     SUPPORTED_VERSIONS,
     get_version_support,
@@ -170,7 +174,9 @@ def get_schema_result(
     try:
         resolution = resolve_target(env_file, mode="local")
     except ConfigError as error:
-        if error.details.get("reason") != "version_not_resolved":
+        if error.details.get("reason") != "version_not_resolved" and not (
+            is_unreadable_ambient_registry_error(error, env_file=env_file)
+        ):
             raise
         resolution = None
     if resolution is None or isinstance(resolution, CompatibilityResolution):
