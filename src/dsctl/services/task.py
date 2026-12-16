@@ -68,6 +68,7 @@ _TASK_UPDATE_KEY_PATHS = {
     "priority": ("priority",),
     "retry.interval": ("retry", "interval"),
     "retry.times": ("retry", "times"),
+    "sql": ("sql",),
     "task_group_id": ("task_group_id",),
     "task_group_priority": ("task_group_priority",),
     "timeout": ("timeout",),
@@ -691,9 +692,9 @@ def _parse_task_update_value(key: str, raw_value: str) -> object:
             return [item.strip() for item in parsed.split(",") if item.strip()]
         message = "depends_on must be a YAML list or a comma-separated string"
         raise _task_update_user_input_error(message)
-    if key == "command":
+    if key in {"command", "sql"}:
         if not raw_value.strip():
-            message = "command must not be empty"
+            message = f"{key} must not be empty"
             raise _task_update_user_input_error(message)
         return raw_value
     parsed = yaml.safe_load(raw_value)

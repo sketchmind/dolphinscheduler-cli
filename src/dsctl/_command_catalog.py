@@ -5114,6 +5114,7 @@ COMMANDS = (
                     "priority",
                     "retry.interval",
                     "retry.times",
+                    "sql",
                     "task_group_id",
                     "task_group_priority",
                     "timeout",

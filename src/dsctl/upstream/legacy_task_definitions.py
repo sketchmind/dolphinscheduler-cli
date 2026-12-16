@@ -570,6 +570,7 @@ _SUPPORTED_UPDATE_FIELDS = frozenset(
         "priority",
         "retry.interval",
         "retry.times",
+        "sql",
         "timeout",
         "timeout_notify_strategy",
         "worker_group",
@@ -634,6 +635,11 @@ def _task_field(task: WorkflowTaskSpec, field_name: str) -> JsonValue:
             return task.command
         if task.task_params is not None:
             return task.task_params.get("rawScript")
+        return None
+    if field_name == "sql":
+        if task.task_params is not None:
+            sql = task.task_params.get("sql")
+            return sql if isinstance(sql, str) else None
         return None
     if field_name == "retry.times":
         return task.retry.times

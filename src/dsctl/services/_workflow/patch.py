@@ -10,7 +10,7 @@ from dsctl.models.common import (
     YamlObject,
     first_validation_error_message,
 )
-from dsctl.models.task_spec import normalize_task_params
+from dsctl.models.task_spec import canonical_task_type, normalize_task_params
 from dsctl.models.workflow_spec import (
     WorkflowAuthoringContext,
     WorkflowMetadataSpec,
@@ -106,7 +106,7 @@ _WORKFLOW_PATCH_DRY_RUN_SUGGESTION = (
     "Fix the workflow patch, then retry `dsctl workflow edit --dry-run` to "
     "inspect the compiled diff before applying it."
 )
-WORKFLOW_TASK_AUTHORING_FIELDS = frozenset({"type", "task_params", "command"})
+WORKFLOW_TASK_AUTHORING_FIELDS = frozenset({"type", "task_params", "command", "sql"})
 
 
 def apply_workflow_patch(
@@ -660,7 +660,11 @@ def _apply_task_set(
         payload["task_params"] = None
     if "task_params" in provided_fields and "command" not in provided_fields:
         payload["command"] = None
+    if "sql" in provided_fields:
+        payload["task_params"] = _updated_sql_patch_task_params(task, patch_set)
     for field_name in provided_fields:
+        if field_name == "sql":
+            continue
         payload[field_name] = getattr(patch_set, field_name)
     authoring_context = (
         typed_authoring_context
@@ -668,6 +672,31 @@ def _apply_task_set(
         else preserve_authoring_context
     )
     return _validate_task_spec(payload, authoring_context=authoring_context)
+
+
+def _updated_sql_patch_task_params(
+    task: WorkflowTaskSpec,
+    patch_set: WorkflowPatchTaskSetSpec,
+) -> YamlObject:
+    effective_type = canonical_task_type(
+        patch_set.type if patch_set.type is not None else task.type
+    )
+    if effective_type != "SQL":
+        message = "sql updates are only supported for SQL tasks"
+        raise UserInputError(message, suggestion=_WORKFLOW_PATCH_DRY_RUN_SUGGESTION)
+    if (
+        task.task_params is None
+        or "sqlSource" in task.task_params
+        or "sqlResource" in task.task_params
+    ):
+        message = "sql updates are only supported for inline SQL tasks"
+        raise UserInputError(message, suggestion=_WORKFLOW_PATCH_DRY_RUN_SUGGESTION)
+    if patch_set.sql is None or not patch_set.sql.strip():
+        message = "sql must not be empty"
+        raise UserInputError(message, suggestion=_WORKFLOW_PATCH_DRY_RUN_SUGGESTION)
+    updated_params = dict(task.task_params)
+    updated_params["sql"] = patch_set.sql
+    return updated_params
 
 
 def _rewrite_task_refs(

@@ -349,3 +349,119 @@ def test_compile_rejects_dynamic_task_retry_that_cannot_reset_children() -> None
             requested_fields=["retry.times", "retry.interval"],
             task_code=202,
         )
+
+
+def test_compile_sql_update_preserves_opaque_fields_and_multiline_sql() -> None:
+    current, dag = _task_and_dag()
+    current = replace(
+        current,
+        task_type_value="SQL",
+        task_params_value=json.dumps(
+            {
+                "type": "CLICKHOUSE",
+                "datasource": 17,
+                "sql": "SELECT 1",
+                "sqlType": "1",
+                "localParams": [],
+                "futurePluginField": {"keep": True},
+            },
+            separators=(",", ":"),
+        ),
+    )
+    dag = _replace_current_task(dag, current)
+    updated_sql = "SELECT 'a: b'\nFROM metrics\nWHERE status = 'ok'"
+
+    result = compile_task_update(
+        current_task=current,
+        dag=dag,
+        update_spec=_spec(sql=f"  {updated_sql}\n"),
+        requested_fields=["sql"],
+        task_code=202,
+    )
+
+    assert _decoded_task_params(result.payload) == {
+        "type": "CLICKHOUSE",
+        "datasource": 17,
+        "sql": updated_sql,
+        "sqlType": "1",
+        "localParams": [],
+        "futurePluginField": {"keep": True},
+    }
+    assert result.current_projection == {"sql": "SELECT 1"}
+    assert result.expected_projection == {"sql": updated_sql}
+    assert result.updated_fields == ("sql",)
+    assert result.no_change is False
+
+
+def test_compile_sql_update_reports_no_change_when_sql_matches() -> None:
+    current, dag = _task_and_dag()
+    current = replace(
+        current,
+        task_type_value="SQL",
+        task_params_value=json.dumps(
+            {
+                "type": "MYSQL",
+                "datasource": 17,
+                "sql": "SELECT 1",
+                "sqlType": 0,
+            },
+            separators=(",", ":"),
+        ),
+    )
+    dag = _replace_current_task(dag, current)
+
+    result = compile_task_update(
+        current_task=current,
+        dag=dag,
+        update_spec=_spec(sql="SELECT 1\n"),
+        requested_fields=["sql"],
+        task_code=202,
+    )
+
+    assert result.updated_fields == ()
+    assert result.no_change is True
+
+
+def test_compile_rejects_sql_update_for_non_sql_and_resource_file_sql() -> None:
+    shell_task, dag = _task_and_dag()
+    with pytest.raises(
+        UserInputError,
+        match="sql updates are only supported for SQL tasks",
+    ) as shell_exc:
+        compile_task_update(
+            current_task=shell_task,
+            dag=dag,
+            update_spec=_spec(sql="SELECT 1"),
+            requested_fields=["sql"],
+            task_code=202,
+        )
+    assert shell_exc.value.suggestion == _SCHEMA_SUGGESTION
+
+    resource_sql_task = replace(
+        shell_task,
+        task_type_value="SQL",
+        task_params_value=json.dumps(
+            {
+                "type": "MYSQL",
+                "datasource": 17,
+                "sql": "",
+                "sqlType": 0,
+                "sqlSource": "FILE",
+                "sqlResource": "/queries/report.sql",
+            },
+            separators=(",", ":"),
+        ),
+    )
+    resource_dag = _replace_current_task(dag, resource_sql_task)
+    with pytest.raises(
+        UserInputError,
+        match="sql updates are only supported for inline SQL tasks",
+    ) as resource_exc:
+        compile_task_update(
+            current_task=resource_sql_task,
+            dag=resource_dag,
+            update_spec=_spec(sql="SELECT 1"),
+            requested_fields=["sql"],
+            task_code=202,
+        )
+    assert resource_exc.value.suggestion == _SCHEMA_SUGGESTION

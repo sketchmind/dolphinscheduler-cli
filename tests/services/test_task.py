@@ -1510,3 +1510,90 @@ def test_update_task_result_reports_schema_suggestion_for_remote_no_change_error
         "workflow edit --patch|--file`; for finished instance repair, use "
         "`dsctl workflow-instance edit --patch|--file`."
     )
+
+
+def test_update_task_result_dry_run_supports_raw_multiline_sql(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_project_adapter: FakeProjectAdapter,
+) -> None:
+    sql_task = FakeTaskDefinition(
+        code=202,
+        name="load_sql",
+        project_code_value=7,
+        task_type_value="SQL",
+        task_params_value=json.dumps(
+            {
+                "type": "CLICKHOUSE",
+                "datasource": 12,
+                "sql": "SELECT 1",
+                "sqlType": "1",
+                "localParams": [],
+            },
+            separators=(",", ":"),
+        ),
+        project_name_value="etl-prod",
+        flag_value=FakeEnumValue("YES"),
+    )
+    workflow_adapter = FakeWorkflowAdapter(
+        workflows=[
+            FakeWorkflow(
+                code=101,
+                name="daily-sync",
+                project_code_value=7,
+                user_id_value=11,
+            )
+        ],
+        dags={
+            101: FakeDag(
+                workflow_definition_value=FakeWorkflow(
+                    code=101,
+                    name="daily-sync",
+                    project_code_value=7,
+                    user_id_value=11,
+                ),
+                task_definition_list_value=[sql_task],
+                workflow_task_relation_list_value=[],
+            )
+        },
+    )
+    task_adapter = FakeTaskAdapter(workflow_tasks={101: [sql_task]})
+    _install_task_service_fakes(
+        monkeypatch,
+        project_adapter=fake_project_adapter,
+        workflow_adapter=workflow_adapter,
+        task_adapter=task_adapter,
+        context=ResourceDefaults(project="etl-prod"),
+    )
+
+    updated_sql = "SELECT 1 -- comment: ok\nFROM events\nWHERE tag = 'a:b'"
+    result = task_service.update_task_result(
+        "load_sql",
+        workflow="daily-sync",
+        set_values=[f"sql={updated_sql}"],
+        dry_run=True,
+    )
+    data = _mapping(result.data)
+    request = _mapping(first_dry_run_request(data))
+    form = _mapping(request["form"])
+    payload = _mapping(json.loads(str(form["taskDefinitionJsonObj"])))
+    task_params = _mapping(json.loads(str(payload["taskParams"])))
+
+    assert _sequence(data["changes"]) == [
+        {
+            "field": "sql",
+            "before": "SELECT 1",
+            "after": updated_sql,
+        }
+    ]
+    assert task_params["sql"] == updated_sql
+    assert task_params["datasource"] == 12
+
+
+def test_update_task_result_rejects_blank_sql_value() -> None:
+    with pytest.raises(UserInputError, match="sql must not be empty"):
+        task_service.update_task_result(
+            "load_sql",
+            workflow="daily-sync",
+            set_values=["sql=   "],
+            dry_run=True,
+        )

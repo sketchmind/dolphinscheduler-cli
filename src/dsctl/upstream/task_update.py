@@ -75,6 +75,7 @@ def compile_task_update(
         task_name_by_code=task_name_by_code,
     )
     current_command = _task_command_value(current_task)
+    current_sql = _task_sql_value(current_task)
     updated_task_params = _updated_task_params_document(
         current_task=current_task,
         update_spec=update_spec,
@@ -155,9 +156,13 @@ def compile_task_update(
         if "command" in update_spec.model_fields_set
         else current_command
     )
+    updated_sql = (
+        update_spec.sql if "sql" in update_spec.model_fields_set else current_sql
+    )
     current_view = {
         "description": _description_view(current_task.description),
         "command": current_command,
+        "sql": current_sql,
         "worker_group": _worker_group_view(current_task.workerGroup),
         "flag": optional_text(enum_value(current_task.flag)),
         "environment_code": _environment_code_view(current_task.environmentCode),
@@ -182,6 +187,7 @@ def compile_task_update(
     updated_view = {
         "description": _description_view(updated_description),
         "command": updated_command,
+        "sql": updated_sql,
         "worker_group": _worker_group_view(updated_worker_group),
         "flag": optional_text(updated_flag),
         "environment_code": _environment_code_view(updated_environment_code),
@@ -348,8 +354,27 @@ def _updated_task_params_document(
 ) -> JsonObject:
     payload = parse_json_text(current_task.taskParams)
     task_params = require_json_object(payload, label="task params")
-    if "command" not in update_spec.model_fields_set:
-        return task_params
+    if "command" in update_spec.model_fields_set:
+        return _apply_command_task_params_update(
+            current_task=current_task,
+            task_params=task_params,
+            update_spec=update_spec,
+        )
+    if "sql" in update_spec.model_fields_set:
+        return _apply_sql_task_params_update(
+            current_task=current_task,
+            task_params=task_params,
+            update_spec=update_spec,
+        )
+    return task_params
+
+
+def _apply_command_task_params_update(
+    *,
+    current_task: TaskPayloadRecord,
+    task_params: JsonObject,
+    update_spec: WorkflowPatchTaskSetSpec,
+) -> JsonObject:
     task_type = optional_text(current_task.taskType)
     if task_type is None:
         message = "Task payload was missing taskType"
@@ -375,6 +400,31 @@ def _updated_task_params_document(
         updated_task_params,
     )
     return require_json_object(normalized, label="task params")
+
+
+def _apply_sql_task_params_update(
+    *,
+    current_task: TaskPayloadRecord,
+    task_params: JsonObject,
+    update_spec: WorkflowPatchTaskSetSpec,
+) -> JsonObject:
+    task_type = optional_text(current_task.taskType)
+    if task_type is None:
+        message = "Task payload was missing taskType"
+        raise ApiTransportError(message, details={"resource": TASK_RESOURCE})
+    if canonical_task_type(task_type) != "SQL":
+        message = "sql updates are only supported for SQL tasks"
+        raise _task_update_user_input_error(message)
+    if "sqlSource" in task_params or "sqlResource" in task_params:
+        message = "sql updates are only supported for inline SQL tasks"
+        raise _task_update_user_input_error(message)
+    sql = update_spec.sql
+    if sql is None or not sql.strip():
+        message = "sql must not be empty"
+        raise _task_update_user_input_error(message)
+    updated_task_params = dict(task_params)
+    updated_task_params["sql"] = sql
+    return require_json_object(updated_task_params, label="task params")
 
 
 def _updated_task_flag(
@@ -508,6 +558,20 @@ def _task_command_value(task: TaskPayloadRecord) -> str | None:
     if not isinstance(raw_script, str) or not raw_script.strip():
         return None
     return raw_script
+
+
+def _task_sql_value(task: TaskPayloadRecord) -> str | None:
+    task_type = optional_text(task.taskType)
+    if task_type is None or canonical_task_type(task_type) != "SQL":
+        return None
+    payload = parse_json_text(task.taskParams)
+    task_params = require_json_object(payload, label="task params")
+    if "sqlSource" in task_params or "sqlResource" in task_params:
+        return None
+    sql = task_params.get("sql")
+    if not isinstance(sql, str) or not sql.strip():
+        return None
+    return sql
 
 
 def _description_payload(value: str | None) -> str:
