@@ -8,6 +8,10 @@ from pydantic import ValidationError
 from dsctl.models.task_spec import (
     HttpTaskParamsSpec,
 )
+from dsctl.models.task_spec.ui_residue import (
+    DS3_WEB_UI_RESIDUE_VERSIONS,
+    is_inert_http_ui_field,
+)
 from dsctl.upstream.parameter_semantics import get_parameter_semantics
 from dsctl.upstream.task_authoring_surface import (
     get_task_authoring_surface,
@@ -82,6 +86,21 @@ def _encode_http(payload: JsonObject, *, version: str) -> JsonObject:
 
 def _decode_http(payload: JsonObject, *, version: str) -> JsonObject:
     decoded = deepcopy(payload)
+    if version in DS3_WEB_UI_RESIDUE_VERSIONS and "resourceList" in decoded:
+        if is_inert_http_ui_field("resourceList", decoded["resourceList"]):
+            del decoded["resourceList"]
+        else:
+            raise _projection_error(
+                version=version,
+                direction="decode",
+                task_type="HTTP",
+                field="task_params.resourceList",
+                reason="nonempty-ui-only-field",
+                message=(
+                    "HTTP native resourceList is typed only as the exact empty UI "
+                    "convention"
+                ),
+            )
     surface = get_task_authoring_surface(version).http
     if surface.native_socket_timeout is not None:
         if not surface.request_body:

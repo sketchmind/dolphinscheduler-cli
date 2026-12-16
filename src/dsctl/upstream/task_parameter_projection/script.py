@@ -9,6 +9,11 @@ from pydantic import ValidationError
 from dsctl.models.task_spec import (
     ScriptTaskParamsSpec,
 )
+from dsctl.models.task_spec.ui_residue import (
+    DS3_WEB_UI_RESIDUE_VERSIONS,
+    SCRIPT_WEB_UI_STUB_KEYS,
+    is_inert_script_ui_field,
+)
 from dsctl.upstream.parameter_semantics import get_parameter_semantics
 from dsctl.upstream.task_parameter_projection.resource_info import (
     decode_resource_info,
@@ -156,6 +161,35 @@ def _decode_legacy_script(
     return projected
 
 
+def _strip_script_ds3_ui_stubs(
+    projected: JsonObject,
+    *,
+    version: str,
+    task_type: str,
+    direction: ProjectionDirection,
+) -> None:
+    """Strip exact empty DS 3.x Web UI outer stubs from decoded script payloads."""
+    if direction != "decode" or version not in DS3_WEB_UI_RESIDUE_VERSIONS:
+        return
+    for key in SCRIPT_WEB_UI_STUB_KEYS:
+        if key not in projected:
+            continue
+        if is_inert_script_ui_field(key, projected[key]):
+            del projected[key]
+            continue
+        raise _projection_error(
+            version=version,
+            task_type=task_type,
+            direction=direction,
+            field=f"task_params.{key}",
+            reason="nonempty-ui-only-field",
+            message=(
+                f"{task_type} native {key} is typed only as the exact empty UI "
+                "convention"
+            ),
+        )
+
+
 def _project_script_resources(
     payload: JsonObject,
     *,
@@ -165,6 +199,12 @@ def _project_script_resources(
     direction: ProjectionDirection,
 ) -> JsonObject:
     projected = deepcopy(payload)
+    _strip_script_ds3_ui_stubs(
+        projected,
+        version=version,
+        task_type=task_type,
+        direction=direction,
+    )
     resources = projected.get("resourceList", [])
     if not isinstance(resources, list):
         raise _projection_error(

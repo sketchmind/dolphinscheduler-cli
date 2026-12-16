@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import json
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import pytest
 import yaml
@@ -19,7 +22,13 @@ from dsctl.services._workflow.render import (
     workflow_live_baseline,
     workflow_yaml_document,
 )
+from dsctl.services.task_authoring_catalog import TaskAuthoringIntent
 from dsctl.upstream.resolver import ResolvedProject
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from dsctl.models.common import YamlObject
 
 
 def _project() -> ResolvedProject:
@@ -30,7 +39,7 @@ def _task(
     code: int,
     name: str,
     task_type: str,
-    task_params: dict[str, object],
+    task_params: Mapping[str, object],
 ) -> FakeTaskDefinition:
     return FakeTaskDefinition(
         code=code,
@@ -468,3 +477,162 @@ def test_procedure_unrepresentable_native_method_is_opaque_across_metadata_edit(
 
     assert baseline.spec.tasks[0].task_params == native_params
     assert compiled == native_params
+
+
+def test_317_webui_empty_residue_exports_and_normalizes_for_sql_http_and_shell() -> (
+    None
+):
+    catalog = workflow_authoring_catalog_for_version("3.1.7")
+    sql_params: YamlObject = {
+        "localParams": [],
+        "resourceList": [],
+        "type": "MYSQL",
+        "datasource": 1,
+        "sql": "SELECT 1",
+        "sqlType": "0",
+        "preStatements": [],
+        "postStatements": [],
+        "segmentSeparator": "",
+        "displayRows": 10,
+    }
+    http_params: YamlObject = {
+        "localParams": [],
+        "resourceList": [],
+        "httpParams": [],
+        "url": "https://example.invalid/hook",
+        "httpMethod": "POST",
+        "httpCheckCondition": "STATUS_CODE_DEFAULT",
+        "condition": "",
+        "connectTimeout": 60000,
+        "socketTimeout": 60000,
+    }
+    shell_params: YamlObject = {
+        "localParams": [],
+        "rawScript": "echo ok",
+        "resourceList": [],
+        "conditionResult": {"successNode": [], "failedNode": []},
+        "dependence": {"relation": "AND", "dependTaskList": []},
+        "switchResult": {"dependTaskList": [], "nextNode": ""},
+        "waitStartTimeout": {},
+    }
+    dag = FakeDag(
+        workflow_definition_value=FakeWorkflow(
+            code=42,
+            name="webui-roundtrip",
+            project_code_value=7,
+            project_name_value="analytics",
+        ),
+        task_definition_list_value=[
+            _task(201, "run-sql", "SQL", sql_params),
+            _task(202, "call-http", "HTTP", http_params),
+            _task(203, "run-shell", "SHELL", shell_params),
+        ],
+        workflow_task_relation_list_value=[],
+    )
+
+    document = yaml.safe_load(
+        workflow_yaml_document(
+            dag,
+            project=_project(),
+            attached_schedule=None,
+            catalog=catalog,
+        )
+    )
+    by_name = {task["name"]: task["task_params"] for task in document["tasks"]}
+    assert "resourceList" not in by_name["run-sql"]
+    assert "segmentSeparator" not in by_name["run-sql"]
+    assert "resourceList" not in by_name["call-http"]
+    for stub in ("conditionResult", "dependence", "switchResult", "waitStartTimeout"):
+        assert stub not in by_name["run-shell"]
+
+    # Previously exported YAML carrying the empty Web UI residue also passes typed lint.
+    normalized_sql = catalog.normalize_task_params(
+        "SQL",
+        sql_params,
+        intent=TaskAuthoringIntent.TYPED_CREATE,
+    )
+    assert "resourceList" not in normalized_sql
+    assert "segmentSeparator" not in normalized_sql
+    normalized_http = catalog.normalize_task_params(
+        "HTTP",
+        {key: val for key, val in http_params.items() if key != "socketTimeout"},
+        intent=TaskAuthoringIntent.TYPED_CREATE,
+    )
+    assert "resourceList" not in normalized_http
+    normalized_shell = catalog.normalize_task_params(
+        "SHELL",
+        shell_params,
+        intent=TaskAuthoringIntent.TYPED_CREATE,
+    )
+    for stub in ("conditionResult", "dependence", "switchResult", "waitStartTimeout"):
+        assert stub not in normalized_shell
+
+
+def test_317_nonempty_webui_fields_remain_opaque_and_fail_closed_on_typed_edit() -> (
+    None
+):
+    catalog = workflow_authoring_catalog_for_version("3.1.7")
+    sql_with_separator: YamlObject = {
+        "localParams": [],
+        "type": "MYSQL",
+        "datasource": 1,
+        "sql": "SELECT 1;; SELECT 2",
+        "sqlType": "0",
+        "segmentSeparator": ";;",
+    }
+    shell_with_condition: YamlObject = {
+        "localParams": [],
+        "rawScript": "echo ok",
+        "resourceList": [],
+        "conditionResult": {"successNode": ["102"], "failedNode": []},
+    }
+    http_with_resource: YamlObject = {
+        "url": "https://example.invalid/hook",
+        "httpMethod": "GET",
+        "connectTimeout": 60000,
+        "resourceList": [{"id": 9}],
+    }
+    dag = FakeDag(
+        workflow_definition_value=FakeWorkflow(
+            code=43,
+            name="webui-opaque",
+            project_code_value=7,
+            project_name_value="analytics",
+        ),
+        task_definition_list_value=[
+            _task(301, "sql-sep", "SQL", sql_with_separator),
+            _task(302, "shell-cond", "SHELL", shell_with_condition),
+            _task(
+                303,
+                "http-res",
+                "HTTP",
+                {**http_with_resource, "socketTimeout": 60000},
+            ),
+        ],
+        workflow_task_relation_list_value=[],
+    )
+
+    baseline = workflow_live_baseline(dag, project=_project(), catalog=catalog)
+    exported = {task.name: task.task_params for task in baseline.spec.tasks}
+    assert exported["sql-sep"] == sql_with_separator
+    assert exported["shell-cond"] == shell_with_condition
+    assert exported["http-res"] == {**http_with_resource, "socketTimeout": 60000}
+
+    with pytest.raises(ValueError, match="segmentSeparator"):
+        catalog.normalize_task_params(
+            "SQL",
+            sql_with_separator,
+            intent=TaskAuthoringIntent.TYPED_EDIT,
+        )
+    with pytest.raises(ValueError, match="conditionResult"):
+        catalog.normalize_task_params(
+            "SHELL",
+            shell_with_condition,
+            intent=TaskAuthoringIntent.TYPED_EDIT,
+        )
+    with pytest.raises(ValueError, match="resourceList"):
+        catalog.normalize_task_params(
+            "HTTP",
+            http_with_resource,
+            intent=TaskAuthoringIntent.TYPED_EDIT,
+        )

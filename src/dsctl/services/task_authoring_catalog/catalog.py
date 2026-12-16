@@ -13,6 +13,7 @@ from dsctl.models.task_spec import (
     task_params_model_for_type,
     validate_k8s_task_name,
 )
+from dsctl.models.task_spec.ui_residue import strip_inert_web_ui_task_params
 from dsctl.services.task_authoring_catalog.semantics import validate_task_semantics
 
 if TYPE_CHECKING:
@@ -579,7 +580,12 @@ class TaskAuthoringCatalog:
                 task_params,
                 profile_version=self.profile_version,
             )
-        normalized_params = normalize_typed_task_params(model, task_params)
+        typed_params = strip_inert_web_ui_task_params(
+            task_type,
+            task_params,
+            version=self.profile_version,
+        )
+        normalized_params = normalize_typed_task_params(model, typed_params)
         self.validate_authored_task_params(task_type, normalized_params)
         if self.profile_version == "1.3.9" and task_type in {"PYTHON", "SHELL"}:
             _validate_legacy_script_139_authored_params(
@@ -663,6 +669,11 @@ class TaskAuthoringCatalog:
         }:
             for field_name in membership.runtime_only_fields:
                 typed_params.pop(field_name, None)
+            typed_params = strip_inert_web_ui_task_params(
+                entry.task_type,
+                typed_params,
+                version=self.profile_version,
+            )
         normalized_params = normalize_typed_task_params(model, typed_params)
         validate_task_semantics(
             entry.task_type,
