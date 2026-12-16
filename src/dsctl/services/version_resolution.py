@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import time
 from contextlib import contextmanager, suppress
@@ -20,6 +21,7 @@ from dsctl.config import (
     ClusterProfile,
     TargetSettings,
     configuration_scope,
+    has_explicit_target_selection,
     load_target_settings,
 )
 from dsctl.context import absolute_config_path
@@ -279,9 +281,23 @@ def _exact_version_required(
     )
 
 
+def is_unreadable_ambient_registry_error(
+    error: ConfigError, *, env_file: str | Path | None = None
+) -> bool:
+    """Return whether an ambient default-registry read error can degrade offline."""
+    return error.details.get("operation") == "read" and not (
+        has_explicit_target_selection(env_file)
+    )
+
+
 def selected_target_globals(env_file: str | Path | None = None) -> dict[str, str]:
     """Preserve the selected target in locally generated command hints."""
-    settings = resolve_settings(env_file)
+    try:
+        settings = resolve_settings(env_file)
+    except ConfigError as error:
+        if is_unreadable_ambient_registry_error(error, env_file=env_file):
+            return {}
+        raise
     if settings.context_name is not None:
         return {"context": settings.context_name}
     if settings.env_file is not None:
@@ -696,7 +712,8 @@ def _write_cache(key: str, resolution: DiscoveryResolution) -> None:
             mode="w", encoding="utf-8", dir=path.parent, delete=False
         ) as stream:
             temporary = Path(stream.name)
-            os.fchmod(stream.fileno(), 0o600)
+            if sys.platform != "win32":
+                os.fchmod(stream.fileno(), 0o600)
             json.dump(
                 data,
                 stream,
@@ -704,6 +721,9 @@ def _write_cache(key: str, resolution: DiscoveryResolution) -> None:
             )
             stream.flush()
             os.fsync(stream.fileno())
+        if sys.platform == "win32":
+            with suppress(OSError):
+                temporary.chmod(0o600)
         Path(temporary).replace(path)
     except OSError:
         # A discovery cache cannot make a successfully resolved runtime unusable.
@@ -717,6 +737,7 @@ def _write_cache(key: str, resolution: DiscoveryResolution) -> None:
 __all__ = [
     "VersionResolution",
     "invocation_scope",
+    "is_unreadable_ambient_registry_error",
     "resolve_profile",
     "resolve_version",
     "selected_target_globals",

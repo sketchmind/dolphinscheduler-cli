@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -516,3 +517,20 @@ def test_nested_scope_reuses_outer_result_and_cleans_up_after_exception(
         abort()
     resolution.resolve_version(mode="runtime")
     assert len(calls) == 2
+
+
+def test_observation_cache_writes_without_fchmod_on_win32(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure(monkeypatch)
+    _probe(monkeypatch)
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    observed = resolution.resolve_version(mode="runtime")
+
+    path = _cache_file(tmp_path)
+    assert observed.version == "3.4.2"
+    assert json.loads(path.read_text(encoding="utf-8"))["version"] == "3.4.2"
+    _forbid_probe(monkeypatch)
+    assert resolution.resolve_version().source == "cache"
